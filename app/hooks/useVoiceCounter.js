@@ -31,9 +31,9 @@ export default function useVoiceCounter({
   onCountIncrease,
   targetWords = ["ram", "राम", "radha", "राधा"],
   language = "hi-IN",
-  minConfidence = 0.7,
+  minConfidence = 0.6,
   duplicateWindowMs = 600,
-  maxPerMinute = 300, // Max 300 jaap/min (200ms per jaap)
+  maxPerMinute = 350, // Max 350 jaap/min (200ms per jaap)
 }) {
   const minMsPerChant = Math.round(60000 / maxPerMinute);
 
