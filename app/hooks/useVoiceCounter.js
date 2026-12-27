@@ -11,7 +11,6 @@ function countTargetMatches(transcript, targetWords) {
     return { count: 0, lastMatch: "" };
   }
 
-  // Sort longest first so multi-word phrases like "श्री हरिवंश" match as a unit
   const escaped = [...cleaned]
     .sort((a, b) => b.length - a.length)
     .map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
@@ -43,18 +42,18 @@ export default function useVoiceCounter({
   const restartTimerRef = useRef(null);
   const unclearTimerRef = useRef(null);
 
-  // Tracks how many matches were already counted per result index to prevent double-counting
-  const countedByIndexRef = useRef(new Map());
+  // Prevents any finalized result index from ever being committed twice
+  const committedFinalsRef = useRef(new Set());
   const gotResultInSpeechRef = useRef(false);
 
   const [supported, setSupported] = useState(true);
   const [isListening, setIsListening] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
+  const [pendingCount, setPendingCount] = useState(0);
   const [liveTranscript, setLiveTranscript] = useState("");
   const [lastMatchedWord, setLastMatchedWord] = useState("");
   const [lastSpokenWord, setLastSpokenWord] = useState("");
   const [voiceMessage, setVoiceMessage] = useState("");
-  // { type: "unclear" | "mismatch", text: string } | null
   const [voiceWarning, setVoiceWarning] = useState(null);
 
   useEffect(() => {
@@ -104,7 +103,8 @@ export default function useVoiceCounter({
     recognition.onstart = () => {
       if (!enabledRef.current) return;
 
-      countedByIndexRef.current.clear();
+      committedFinalsRef.current.clear();
+      setPendingCount(0);
       setIsListening(true);
       setVoiceMessage("Listening...");
       startSilenceTimer();
@@ -127,7 +127,6 @@ export default function useVoiceCounter({
 
       startSilenceTimer();
 
-      // Wait briefly because browsers often fire onresult right after onspeechend
       clearUnclearTimer();
       unclearTimerRef.current = setTimeout(() => {
         if (enabledRef.current && !gotResultInSpeechRef.current) {
@@ -154,9 +153,10 @@ export default function useVoiceCounter({
       gotResultInSpeechRef.current = true;
       clearUnclearTimer();
 
-      let totalNewCount = 0;
+      let newlyCommittedCount = 0;
+      let latestInterimText = "";
+      let latestInterimCount = 0;
       let latestMatch = "";
-      let interimText = "";
       let latestFinalText = "";
       let finalLowConfidence = false;
       let finalHadNoMatch = false;
@@ -178,33 +178,35 @@ export default function useVoiceCounter({
           latestMatch = lastMatch;
         }
 
-        const alreadyCounted = countedByIndexRef.current.get(i) || 0;
-
-        // Live increment: only add newly spoken matches for this index
-        if (matchedTotal > alreadyCounted) {
-          const delta = matchedTotal - alreadyCounted;
-          countedByIndexRef.current.set(i, matchedTotal);
-          totalNewCount += delta;
-        }
-
         if (result.isFinal) {
-          latestFinalText = rawTranscript;
+          // Commit each finalized index strictly once
+          if (!committedFinalsRef.current.has(i)) {
+            committedFinalsRef.current.add(i);
+            latestFinalText = rawTranscript;
 
-          if (matchedTotal === 0) {
-            if (confidence > 0 && confidence < minConfidence) {
+            if (matchedTotal > 0) {
+              newlyCommittedCount += matchedTotal;
+            } else if (confidence > 0 && confidence < minConfidence) {
               finalLowConfidence = true;
             } else {
               finalHadNoMatch = true;
             }
           }
         } else {
-          interimText += (interimText ? " " : "") + rawTranscript;
+          // Use only the latest interim slot instead of summing overlapping slots
+          latestInterimText = rawTranscript;
+          latestInterimCount = matchedTotal;
         }
       }
 
-      const currentDisplay = interimText || latestFinalText;
-      if (currentDisplay) {
-        setLiveTranscript(currentDisplay);
+      // Live preview count resets automatically when finalized
+      setPendingCount(latestInterimCount);
+
+      // Keep the live pill short (last 6 words) so it never overflows the card
+      const displaySource = latestInterimText || latestFinalText;
+      if (displaySource) {
+        const recentWords = displaySource.split(/\s+/).slice(-6).join(" ");
+        setLiveTranscript(recentWords);
       }
 
       if (latestMatch) {
@@ -215,10 +217,13 @@ export default function useVoiceCounter({
         setLastSpokenWord(latestFinalText);
       }
 
-      if (totalNewCount > 0) {
-        callbackRef.current?.(totalNewCount);
+      if (newlyCommittedCount > 0) {
+        callbackRef.current?.(newlyCommittedCount);
         setVoiceWarning(null);
-        setVoiceMessage(`Counted +${totalNewCount} live`);
+        setVoiceMessage(`Confirmed +${newlyCommittedCount}`);
+      } else if (latestInterimCount > 0) {
+        setVoiceWarning(null);
+        setVoiceMessage(`Hearing +${latestInterimCount} live...`);
       } else if (finalLowConfidence) {
         setVoiceWarning({
           type: "unclear",
@@ -253,6 +258,7 @@ export default function useVoiceCounter({
       ) {
         enabledRef.current = false;
         setIsListening(false);
+        setPendingCount(0);
         clearSilenceTimer();
         clearUnclearTimer();
         setVoiceWarning(null);
@@ -272,11 +278,11 @@ export default function useVoiceCounter({
 
     recognition.onend = () => {
       setIsSpeaking(false);
+      setPendingCount(0);
       clearSilenceTimer();
       clearUnclearTimer();
 
       if (enabledRef.current) {
-        // Keep isListening true during auto-restart so the UI switch doesn't flicker
         restartTimerRef.current = setTimeout(() => {
           if (!enabledRef.current) return;
 
@@ -314,8 +320,9 @@ export default function useVoiceCounter({
     if (!recognition) return;
 
     clearTimeout(restartTimerRef.current);
-    countedByIndexRef.current.clear();
+    committedFinalsRef.current.clear();
     enabledRef.current = true;
+    setPendingCount(0);
     setVoiceWarning(null);
     setLiveTranscript("");
     setVoiceMessage("Starting microphone...");
@@ -334,11 +341,12 @@ export default function useVoiceCounter({
     clearTimeout(restartTimerRef.current);
     clearSilenceTimer();
     clearUnclearTimer();
-    countedByIndexRef.current.clear();
+    committedFinalsRef.current.clear();
 
     recognitionRef.current?.abort();
     setIsListening(false);
     setIsSpeaking(false);
+    setPendingCount(0);
     setLiveTranscript("");
     setVoiceWarning(null);
     setVoiceMessage("Voice counter is disabled.");
@@ -348,6 +356,7 @@ export default function useVoiceCounter({
     supported,
     isListening,
     isSpeaking,
+    pendingCount,
     liveTranscript,
     lastMatchedWord,
     lastSpokenWord,
