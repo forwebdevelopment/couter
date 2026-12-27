@@ -33,7 +33,7 @@ export default function useVoiceCounter({
   targetWords = ["ram", "राम", "radha", "राधा"],
   language = "hi-IN",
   minConfidence = 0.65,
-  duplicateWindowMs = 450,
+  duplicateWindowMs = 650,
 }) {
   const recognitionRef = useRef(null);
   const enabledRef = useRef(false);
