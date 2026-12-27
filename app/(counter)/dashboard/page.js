@@ -88,6 +88,7 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
+  const [showDetails, setShowDetails] = useState(false);
 
   const {
     supported,
@@ -244,134 +245,188 @@ export default function DashboardPage() {
         <div className="counter-layout">
           {/* COUNTER CARD */}
           <div
-            className={`counter-card ${
-              isOneLakhReached ? "counter-card-lakh" : ""
-            }`}
-            onClick={increaseCount}
-          >
-            {isOneLakhReached && (
-              <div className="lakh-confetti" aria-hidden="true">
-                <span />
-                <span />
-                <span />
-                <span />
-                <span />
-                <span />
-              </div>
+  className={`counter-card ${
+    showDetails && isOneLakhReached ? "counter-card-lakh" : ""
+  }`}
+  onClick={increaseCount}
+>
+  {/* Eye Toggle Button */}
+  <button
+    type="button"
+    className="eye-toggle"
+    onClick={(e) => {
+      e.stopPropagation();
+      setShowDetails((prev) => !prev);
+    }}
+    aria-label={showDetails ? "Hide count details" : "Show count details"}
+    title={showDetails ? "Hide details" : "Show details"}
+  >
+    {showDetails ? (
+      <svg
+        width="20"
+        height="20"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94" />
+        <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19" />
+        <line x1="1" y1="1" x2="23" y2="23" />
+      </svg>
+    ) : (
+      <svg
+        width="20"
+        height="20"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+        <circle cx="12" cy="12" r="3" />
+      </svg>
+    )}
+  </button>
+
+  {!showDetails ? (
+    <div className="simple-count-view">
+      <span className="simple-count-text">Count</span>
+    </div>
+  ) : (
+    <>
+      {isOneLakhReached && (
+        <div className="lakh-confetti" aria-hidden="true">
+          <span />
+          <span />
+          <span />
+          <span />
+          <span />
+          <span />
+        </div>
+      )}
+
+      <span className="label">CURRENT COUNT</span>
+
+      <strong
+        key={displayName}
+        className={`chant-name ${
+          isOneLakhReached ? "chant-name-lakh" : ""
+        }`}
+        style={{ color: progress.current.color }}
+      >
+        {displayName}
+      </strong>
+
+      {isOneLakhReached && (
+        <div className="lakh-badge">1 Lakh Completed!</div>
+      )}
+
+      <div
+        className={`counter-number ${
+          isOneLakhReached ? "counter-number-lakh" : ""
+        }`}
+      >
+        {count === "" && pendingCount === 0
+          ? 0
+          : liveCount.toLocaleString("en-IN")}
+      </div>
+
+      {isListening && (
+        <div className="live-pill">
+          <span className="live-dot" />
+          <span>{liveTranscript || "Listening live..."}</span>
+        </div>
+      )}
+
+      {/* Milestone Progress Bars */}
+      <div className="milestone-progress">
+        <div className="progress-block">
+          <div className="progress-header">
+            {progress.next ? (
+              <>
+                <span>
+                  Next:{" "}
+                  <strong style={{ color: progress.next.color }}>
+                    {progress.next.name}
+                  </strong>{" "}
+                  ({progress.next.value.toLocaleString("en-IN")})
+                </span>
+                <span className="progress-meta">
+                  {progress.remainingToNext.toLocaleString("en-IN")} left
+                </span>
+              </>
+            ) : (
+              <>
+                <span>All color tiers unlocked</span>
+                <span className="progress-meta" style={{ color: "#16a34a" }}>
+                  100%
+                </span>
+              </>
             )}
-
-            <span className="label">CURRENT COUNT</span>
-
-            <strong
-              key={displayName}
-              className={`chant-name ${
-                isOneLakhReached ? "chant-name-lakh" : ""
-              }`}
-              style={{ color: progress.current.color }}
-            >
-              {displayName}
-            </strong>
-
-            {isOneLakhReached && (
-              <div className="lakh-badge">1 Lakh Completed!</div>
-            )}
-
-            <div className="counter-number">
-              {count === "" ? 0 : numericCount.toLocaleString("en-IN")}
-            </div>
-
-            {isListening && (
-              <div className="live-pill">
-                <span className="live-dot" />
-                <span>{liveTranscript || "Listening live..."}</span>
-              </div>
-            )}
-
-            {/* Milestone Progress Bars */}
-            <div className="milestone-progress">
-              <div className="progress-block">
-                <div className="progress-header">
-                  {progress.next ? (
-                    <>
-                      <span>
-                        Next:{" "}
-                        <strong style={{ color: progress.next.color }}>
-                          {progress.next.name}
-                        </strong>{" "}
-                        ({progress.next.value.toLocaleString("en-IN")})
-                      </span>
-                      <span className="progress-meta">
-                        {progress.remainingToNext.toLocaleString("en-IN")} left
-                      </span>
-                    </>
-                  ) : (
-                    <>
-                      <span>All color tiers unlocked</span>
-                      <span
-                        className="progress-meta"
-                        style={{ color: "#16a34a" }}
-                      >
-                        100%
-                      </span>
-                    </>
-                  )}
-                </div>
-
-                <div
-                  className="progress-track"
-                  role="progressbar"
-                  aria-label="Progress to next color tier"
-                  aria-valuenow={Math.round(progress.nextTierPercent)}
-                  aria-valuemin="0"
-                  aria-valuemax="100"
-                >
-                  <div
-                    className="progress-fill"
-                    style={{
-                      width: `${progress.nextTierPercent}%`,
-                      backgroundColor: progress.next
-                        ? progress.next.color
-                        : "#16a34a",
-                    }}
-                  />
-                </div>
-              </div>
-
-              <div className="progress-block">
-                <div className="progress-header">
-                  <span>1 Lakh Goal</span>
-                  <span className="progress-meta">
-                    {progress.overallPercent.toFixed(1)}%
-                  </span>
-                </div>
-
-                <div
-                  className="progress-track"
-                  role="progressbar"
-                  aria-label="Overall progress to 1 Lakh"
-                  aria-valuenow={Math.round(progress.overallPercent)}
-                  aria-valuemin="0"
-                  aria-valuemax="100"
-                >
-                  <div
-                    className={`progress-fill ${
-                      isOneLakhReached ? "progress-fill-lakh" : ""
-                    }`}
-                    style={{
-                      width: `${progress.overallPercent}%`,
-                      backgroundColor: isOneLakhReached ? "#16a34a" : "#2563eb",
-                    }}
-                  />
-                </div>
-
-                <div className="progress-subtext">
-                  {isOneLakhReached
-                    ? `${numericCount.toLocaleString("en-IN")} / 1,00,000 completed`
-                    : `${progress.remainingToLakh.toLocaleString("en-IN")} remaining to 1,00,000`}
-                </div>
-              </div>
-            </div>
           </div>
+
+          <div
+            className="progress-track"
+            role="progressbar"
+            aria-label="Progress to next color tier"
+            aria-valuenow={Math.round(progress.nextTierPercent)}
+            aria-valuemin="0"
+            aria-valuemax="100"
+          >
+            <div
+              className="progress-fill"
+              style={{
+                width: `${progress.nextTierPercent}%`,
+                backgroundColor: progress.next
+                  ? progress.next.color
+                  : "#16a34a",
+              }}
+            />
+          </div>
+        </div>
+
+        <div className="progress-block">
+          <div className="progress-header">
+            <span>1 Lakh Goal</span>
+            <span className="progress-meta">
+              {progress.overallPercent.toFixed(1)}%
+            </span>
+          </div>
+
+          <div
+            className="progress-track"
+            role="progressbar"
+            aria-label="Overall progress to 1 Lakh"
+            aria-valuenow={Math.round(progress.overallPercent)}
+            aria-valuemin="0"
+            aria-valuemax="100"
+          >
+            <div
+              className={`progress-fill ${
+                isOneLakhReached ? "progress-fill-lakh" : ""
+              }`}
+              style={{
+                width: `${progress.overallPercent}%`,
+                backgroundColor: isOneLakhReached ? "#16a34a" : "#2563eb",
+              }}
+            />
+          </div>
+
+          <div className="progress-subtext">
+            {isOneLakhReached
+              ? `${liveCount.toLocaleString("en-IN")} / 1,00,000 completed`
+              : `${progress.remainingToLakh.toLocaleString("en-IN")} remaining to 1,00,000`}
+          </div>
+        </div>
+      </div>
+    </>
+  )}
+</div>
 
           {/* DIRECT INPUT CARD */}
           <div className="edit-card">
@@ -1307,6 +1362,47 @@ export default function DashboardPage() {
             font-size: 54px;
           }
         }
+          .eye-toggle {
+  position: absolute;
+  top: 18px;
+  right: 18px;
+  z-index: 2;
+  width: 38px;
+  height: 38px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #e2e8f0;
+  border-radius: 50%;
+  background: #f8fafc;
+  color: #475569;
+  cursor: pointer;
+  transition: background 0.2s ease, color 0.2s ease, border-color 0.2s ease;
+}
+
+.eye-toggle:hover {
+  background: #eff6ff;
+  color: #2563eb;
+  border-color: #bfdbfe;
+}
+
+.simple-count-view {
+  min-height: 220px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.simple-count-text {
+  font-size: 32px;
+  font-weight: 800;
+  color: #334155;
+  letter-spacing: 0.5px;
+}
+
+.counter-number-lakh {
+  color: #16a34a;
+}
       `}</style>
     </main>
   );
