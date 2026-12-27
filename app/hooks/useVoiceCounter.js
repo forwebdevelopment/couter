@@ -11,7 +11,6 @@ function countTargetMatches(transcript, targetWords) {
     return { count: 0, lastMatch: "" };
   }
 
-  // Sort longest first so multi-word phrases like "श्री हरिवंश" match as a single unit
   const escaped = [...cleaned]
     .sort((a, b) => b.length - a.length)
     .map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
@@ -32,9 +31,12 @@ export default function useVoiceCounter({
   onCountIncrease,
   targetWords = ["ram", "राम", "radha", "राधा"],
   language = "hi-IN",
-  minConfidence = 0.75,
-  duplicateWindowMs = 1000,
+  minConfidence = 0.7,
+  duplicateWindowMs = 600,
+  maxPerMinute = 300, // Max 300 jaap/min (200ms per jaap)
 }) {
+  const minMsPerChant = Math.round(60000 / maxPerMinute);
+
   const recognitionRef = useRef(null);
   const enabledRef = useRef(false);
   const callbackRef = useRef(onCountIncrease);
@@ -44,10 +46,11 @@ export default function useVoiceCounter({
   const restartTimerRef = useRef(null);
   const unclearTimerRef = useRef(null);
 
-  // Prevents any finalized result index from ever being committed twice
   const committedFinalsRef = useRef(new Set());
-  // Tracks the last finalized transcript + timestamp to catch Android Chrome double-fires
   const lastFinalRef = useRef({ text: "", time: 0 });
+  const speechStartTimeRef = useRef(0);
+  const lastCountTimeRef = useRef(0);
+  const countHistoryRef = useRef([]);
   const gotResultInSpeechRef = useRef(false);
 
   const [supported, setSupported] = useState(true);
@@ -58,7 +61,6 @@ export default function useVoiceCounter({
   const [lastMatchedWord, setLastMatchedWord] = useState("");
   const [lastSpokenWord, setLastSpokenWord] = useState("");
   const [voiceMessage, setVoiceMessage] = useState("");
-  // { type: "unclear" | "mismatch", text: string } | null
   const [voiceWarning, setVoiceWarning] = useState(null);
 
   useEffect(() => {
@@ -89,6 +91,48 @@ export default function useVoiceCounter({
     }, 10000);
   }, [clearSilenceTimer]);
 
+  // 👇 YAHAN HAI getMaxAllowedByTime (startSilenceTimer ke neeche)
+  const getMaxAllowedByTime = useCallback(
+    (now) => {
+      // Pichle 60 seconds ka record rakho
+      const oneMinuteAgo = now - 60000;
+      countHistoryRef.current = countHistoryRef.current.filter(
+        (timestamp) => timestamp > oneMinuteAgo
+      );
+
+      // 1 minute mein maxPerMinute (300) se zyada kabhi count nahi hoga
+      const remainingInMinute = Math.max(
+        0,
+        maxPerMinute - countHistoryRef.current.length
+      );
+
+      if (remainingInMinute === 0) {
+        return 0;
+      }
+
+      const timeSinceLastCount = now - lastCountTimeRef.current;
+      if (lastCountTimeRef.current > 0 && timeSinceLastCount < minMsPerChant) {
+        return 0;
+      }
+
+      const windowStart = Math.max(
+        speechStartTimeRef.current,
+        lastCountTimeRef.current
+      );
+
+      const allowedByElapsed =
+        windowStart <= 0
+          ? 1
+          : Math.max(
+              1,
+              Math.floor(Math.max(0, now - windowStart) / minMsPerChant)
+            );
+
+      return Math.min(allowedByElapsed, remainingInMinute);
+    },
+    [maxPerMinute, minMsPerChant]
+  );
+
   useEffect(() => {
     const SpeechRecognition =
       window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -99,8 +143,9 @@ export default function useVoiceCounter({
       return;
     }
 
+    const isAndroid = /Android/i.test(navigator.userAgent);
     const recognition = new SpeechRecognition();
-    recognition.continuous = true;
+    recognition.continuous = !isAndroid;
     recognition.interimResults = true;
     recognition.lang = language;
     recognitionRef.current = recognition;
@@ -108,7 +153,6 @@ export default function useVoiceCounter({
     recognition.onstart = () => {
       if (!enabledRef.current) return;
 
-      // Keep lastFinalRef across auto-restarts so echoed finals right after a restart are filtered
       committedFinalsRef.current.clear();
       setPendingCount(0);
       setIsListening(true);
@@ -119,6 +163,7 @@ export default function useVoiceCounter({
     recognition.onspeechstart = () => {
       if (!enabledRef.current) return;
 
+      speechStartTimeRef.current = Date.now();
       gotResultInSpeechRef.current = false;
       clearUnclearTimer();
       setIsSpeaking(true);
@@ -159,6 +204,11 @@ export default function useVoiceCounter({
       gotResultInSpeechRef.current = true;
       clearUnclearTimer();
 
+      const now = Date.now();
+      if (speechStartTimeRef.current === 0) {
+        speechStartTimeRef.current = now;
+      }
+
       let newlyCommittedCount = 0;
       let latestInterimText = "";
       let latestInterimCount = 0;
@@ -184,16 +234,13 @@ export default function useVoiceCounter({
           if (!committedFinalsRef.current.has(i)) {
             committedFinalsRef.current.add(i);
 
-            const now = Date.now();
             const prev = lastFinalRef.current;
             const isWithinWindow = now - prev.time < duplicateWindowMs;
 
-            // 1. Ignore exact duplicate emitted almost instantly by Android Chrome
             if (isWithinWindow && normalized === prev.text) {
               continue;
             }
 
-            // 2. Handle cumulative prefix bug (e.g. "राधा राधा" -> "राधा राधा राधा")
             let textToCount = normalized;
             if (
               isWithinWindow &&
@@ -206,6 +253,11 @@ export default function useVoiceCounter({
             lastFinalRef.current = { text: normalized, time: now };
             latestFinalText = rawTranscript;
 
+            if (confidence > 0 && confidence < minConfidence) {
+              finalLowConfidence = true;
+              continue;
+            }
+
             const { count: finalMatches, lastMatch: finalMatch } =
               countTargetMatches(textToCount, wordsRef.current);
 
@@ -214,28 +266,34 @@ export default function useVoiceCounter({
             }
 
             if (finalMatches > 0) {
-              newlyCommittedCount += finalMatches;
-            } else if (matchedTotal === 0) {
-              if (confidence > 0 && confidence < minConfidence) {
-                finalLowConfidence = true;
-              } else {
-                finalHadNoMatch = true;
+              const maxAllowed = getMaxAllowedByTime(now);
+              const safeCount = Math.min(finalMatches, maxAllowed);
+
+              if (safeCount > 0) {
+                newlyCommittedCount += safeCount;
+                lastCountTimeRef.current = now;
+                speechStartTimeRef.current = now;
+
+                for (let c = 0; c < safeCount; c++) {
+                  countHistoryRef.current.push(now);
+                }
               }
+            } else if (matchedTotal === 0) {
+              finalHadNoMatch = true;
             }
           }
         } else {
-          // Use only the latest interim slot instead of summing overlapping slots
           if (lastMatch) {
             latestMatch = lastMatch;
           }
           latestInterimText = rawTranscript;
-          latestInterimCount = matchedTotal;
+          const maxPreview = getMaxAllowedByTime(now);
+          latestInterimCount = Math.min(matchedTotal, maxPreview);
         }
       }
 
       setPendingCount(latestInterimCount);
 
-      // Keep the live pill short (last 6 words) so it never overflows the card
       const displaySource = latestInterimText || latestFinalText;
       if (displaySource) {
         const recentWords = displaySource.split(/\s+/).slice(-6).join(" ");
@@ -260,9 +318,9 @@ export default function useVoiceCounter({
       } else if (finalLowConfidence) {
         setVoiceWarning({
           type: "unclear",
-          text: `Voice was unclear ("${latestFinalText}"). Please speak clearly near the mic.`,
+          text: `Voice was unclear ("${latestFinalText}"). Skipped to avoid wrong count.`,
         });
-        setVoiceMessage("Voice unclear — waiting for clear speech.");
+        setVoiceMessage("Voice unclear — count skipped.");
       } else if (finalHadNoMatch) {
         setVoiceWarning({
           type: "mismatch",
@@ -316,7 +374,7 @@ export default function useVoiceCounter({
       clearUnclearTimer();
 
       if (enabledRef.current) {
-        // Keep isListening true during auto-restart so the UI switch doesn't flicker
+        const restartDelay = isAndroid ? 120 : 300;
         restartTimerRef.current = setTimeout(() => {
           if (!enabledRef.current) return;
 
@@ -327,7 +385,7 @@ export default function useVoiceCounter({
             enabledRef.current = false;
             setIsListening(false);
           }
-        }, 400);
+        }, restartDelay);
       } else {
         setIsListening(false);
       }
@@ -345,6 +403,7 @@ export default function useVoiceCounter({
     language,
     minConfidence,
     duplicateWindowMs,
+    getMaxAllowedByTime,
     clearSilenceTimer,
     clearUnclearTimer,
     startSilenceTimer,
@@ -357,6 +416,9 @@ export default function useVoiceCounter({
     clearTimeout(restartTimerRef.current);
     committedFinalsRef.current.clear();
     lastFinalRef.current = { text: "", time: 0 };
+    speechStartTimeRef.current = 0;
+    lastCountTimeRef.current = 0;
+    countHistoryRef.current = [];
     enabledRef.current = true;
     setPendingCount(0);
     setVoiceWarning(null);
@@ -379,6 +441,9 @@ export default function useVoiceCounter({
     clearUnclearTimer();
     committedFinalsRef.current.clear();
     lastFinalRef.current = { text: "", time: 0 };
+    speechStartTimeRef.current = 0;
+    lastCountTimeRef.current = 0;
+    countHistoryRef.current = [];
 
     recognitionRef.current?.abort();
     setIsListening(false);
