@@ -2,59 +2,23 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-function countTargetMatches(transcript, targetWords) {
-  const cleaned = targetWords
-    .map((word) => word.toLocaleLowerCase().trim())
-    .filter(Boolean);
-
-  if (!cleaned.length || !transcript) {
-    return { count: 0, lastMatch: "" };
-  }
-
-  const escaped = [...cleaned]
-    .sort((a, b) => b.length - a.length)
-    .map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-
-  const pattern = new RegExp(
-    `(^|[\\s.,!?।،؛:;]+)(${escaped.join("|")})(?=$|[\\s.,!?।،؛:;]+)`,
-    "gu"
-  );
-
-  const matches = [...transcript.matchAll(pattern)];
-  const lastMatch =
-    matches.length > 0 ? matches[matches.length - 1][2] : "";
-
-  return { count: matches.length, lastMatch };
-}
-
 export default function useVoiceCounter({
   onCountIncrease,
   targetWords = ["ram", "राम", "radha", "राधा"],
   language = "hi-IN",
-  minConfidence = 0.65,
 }) {
   const recognitionRef = useRef(null);
   const enabledRef = useRef(false);
   const callbackRef = useRef(onCountIncrease);
   const wordsRef = useRef(targetWords);
-
   const silenceTimerRef = useRef(null);
   const restartTimerRef = useRef(null);
-  const unclearTimerRef = useRef(null);
-
-  // Prevents any finalized result index from ever being committed twice
-  const committedFinalsRef = useRef(new Set());
-  const gotResultInSpeechRef = useRef(false);
 
   const [supported, setSupported] = useState(true);
   const [isListening, setIsListening] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
-  const [pendingCount, setPendingCount] = useState(0);
-  const [liveTranscript, setLiveTranscript] = useState("");
-  const [lastMatchedWord, setLastMatchedWord] = useState("");
   const [lastSpokenWord, setLastSpokenWord] = useState("");
   const [voiceMessage, setVoiceMessage] = useState("");
-  const [voiceWarning, setVoiceWarning] = useState(null);
 
   useEffect(() => {
     callbackRef.current = onCountIncrease;
@@ -68,18 +32,14 @@ export default function useVoiceCounter({
     }
   }, []);
 
-  const clearUnclearTimer = useCallback(() => {
-    if (unclearTimerRef.current) {
-      clearTimeout(unclearTimerRef.current);
-      unclearTimerRef.current = null;
-    }
-  }, []);
-
   const startSilenceTimer = useCallback(() => {
     clearSilenceTimer();
+
     silenceTimerRef.current = setTimeout(() => {
       if (enabledRef.current) {
-        setVoiceMessage("No voice detected. The counter is still listening.");
+        setVoiceMessage(
+          "No voice detected. The counter is still listening."
+        );
       }
     }, 10000);
   }, [clearSilenceTimer]);
@@ -90,155 +50,86 @@ export default function useVoiceCounter({
 
     if (!SpeechRecognition) {
       setSupported(false);
-      setVoiceMessage("Voice recognition is not supported in this browser.");
+      setVoiceMessage(
+        "Voice recognition is not supported in this browser."
+      );
       return;
     }
 
     const recognition = new SpeechRecognition();
     recognition.continuous = true;
-    recognition.interimResults = true;
+    recognition.interimResults = false;
     recognition.lang = language;
     recognitionRef.current = recognition;
 
     recognition.onstart = () => {
       if (!enabledRef.current) return;
 
-      committedFinalsRef.current.clear();
-      setPendingCount(0);
       setIsListening(true);
-      setVoiceMessage("Listening...");
+      setVoiceMessage("Listening for Ram or Radha...");
       startSilenceTimer();
     };
 
     recognition.onspeechstart = () => {
       if (!enabledRef.current) return;
 
-      gotResultInSpeechRef.current = false;
-      clearUnclearTimer();
       setIsSpeaking(true);
-      setVoiceMessage("Listening to your voice...");
+      setVoiceMessage("Speech detected...");
       clearSilenceTimer();
     };
 
     recognition.onspeechend = () => {
       setIsSpeaking(false);
-
-      if (!enabledRef.current) return;
-
-      startSilenceTimer();
-
-      clearUnclearTimer();
-      unclearTimerRef.current = setTimeout(() => {
-        if (enabledRef.current && !gotResultInSpeechRef.current) {
-          setVoiceWarning({
-            type: "unclear",
-            text: "Voice was not clear enough to understand. Please speak closer to the mic.",
-          });
-        }
-      }, 400);
-    };
-
-    recognition.onnomatch = () => {
-      if (!enabledRef.current) return;
-
-      setVoiceWarning({
-        type: "unclear",
-        text: "Could not understand your voice clearly. Please try speaking a bit louder.",
-      });
+      if (enabledRef.current) startSilenceTimer();
     };
 
     recognition.onresult = (event) => {
       if (!enabledRef.current) return;
 
-      gotResultInSpeechRef.current = true;
-      clearUnclearTimer();
+      let detectedCount = 0;
+      let latestTranscript = "";
 
-      let newlyCommittedCount = 0;
-      let latestInterimText = "";
-      let latestInterimCount = 0;
-      let latestMatch = "";
-      let latestFinalText = "";
-      let finalLowConfidence = false;
-      let finalHadNoMatch = false;
+      const targets = wordsRef.current.map((word) =>
+        word.toLocaleLowerCase().trim()
+      );
 
       for (let i = event.resultIndex; i < event.results.length; i++) {
         const result = event.results[i];
-        const rawTranscript = result[0]?.transcript?.trim() || "";
-        const normalized = rawTranscript.toLocaleLowerCase();
-        const confidence = result[0]?.confidence ?? 0;
+        if (!result.isFinal) continue;
 
-        if (!normalized) continue;
+        const transcript = result[0].transcript
+          .trim()
+          .toLocaleLowerCase();
 
-        const { count: matchedTotal, lastMatch } = countTargetMatches(
-          normalized,
-          wordsRef.current
+        latestTranscript = transcript;
+
+        // Match full phrases, including "shree harivansh" and "श्री हरिवंश".
+        // Longer phrases go first so their individual words aren't counted again.
+        const escapedTargets = targets
+          .sort((a, b) => b.length - a.length)
+          .map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+
+        const pattern = new RegExp(
+          `(^|[\\s.,!?।،؛:;]+)(${escapedTargets.join("|")})(?=$|[\\s.,!?।،؛:;]+)`,
+          "gu"
         );
 
-        if (lastMatch) {
-          latestMatch = lastMatch;
-        }
-
-        if (result.isFinal) {
-          // Commit each finalized index strictly once
-          if (!committedFinalsRef.current.has(i)) {
-            committedFinalsRef.current.add(i);
-            latestFinalText = rawTranscript;
-
-            if (matchedTotal > 0) {
-              newlyCommittedCount += matchedTotal;
-            } else if (confidence > 0 && confidence < minConfidence) {
-              finalLowConfidence = true;
-            } else {
-              finalHadNoMatch = true;
-            }
-          }
-        } else {
-          // Use only the latest interim slot instead of summing overlapping slots
-          latestInterimText = rawTranscript;
-          latestInterimCount = matchedTotal;
-        }
+        detectedCount += [...transcript.matchAll(pattern)].length;
       }
 
-      // Live preview count resets automatically when finalized
-      setPendingCount(latestInterimCount);
-
-      // Keep the live pill short (last 6 words) so it never overflows the card
-      const displaySource = latestInterimText || latestFinalText;
-      if (displaySource) {
-        const recentWords = displaySource.split(/\s+/).slice(-6).join(" ");
-        setLiveTranscript(recentWords);
+      if (latestTranscript) {
+        setLastSpokenWord(latestTranscript);
+        setVoiceMessage(
+          detectedCount > 0
+            ? `Detected: ${latestTranscript}`
+            : `Heard: ${latestTranscript}. Waiting for a target word.`
+        );
+        startSilenceTimer();
       }
 
-      if (latestMatch) {
-        setLastMatchedWord(latestMatch);
+      if (detectedCount > 0 && enabledRef.current) {
+        callbackRef.current?.(detectedCount);
       }
-
-      if (latestFinalText) {
-        setLastSpokenWord(latestFinalText);
-      }
-
-      if (newlyCommittedCount > 0) {
-        callbackRef.current?.(newlyCommittedCount);
-        setVoiceWarning(null);
-        setVoiceMessage(`Confirmed +${newlyCommittedCount}`);
-      } else if (latestInterimCount > 0) {
-        setVoiceWarning(null);
-        setVoiceMessage(`Hearing +${latestInterimCount} live...`);
-      } else if (finalLowConfidence) {
-        setVoiceWarning({
-          type: "unclear",
-          text: `Voice was unclear ("${latestFinalText}"). Please speak clearly near the mic.`,
-        });
-        setVoiceMessage("Voice unclear — waiting for clear speech.");
-      } else if (finalHadNoMatch) {
-        setVoiceWarning({
-          type: "mismatch",
-          text: `"${latestFinalText}" is not in the allowed names list (Ram, Radha, Shree Harivansh).`,
-        });
-        setVoiceMessage("Spoken name did not match the list.");
-      }
-
-      startSilenceTimer();
     };
 
     recognition.onerror = (event) => {
@@ -247,7 +138,9 @@ export default function useVoiceCounter({
       if (!enabledRef.current) return;
 
       if (event.error === "no-speech") {
-        setVoiceMessage("No voice detected. The counter is still listening.");
+        setVoiceMessage(
+          "No voice detected. The counter is still listening."
+        );
         return;
       }
 
@@ -258,10 +151,7 @@ export default function useVoiceCounter({
       ) {
         enabledRef.current = false;
         setIsListening(false);
-        setPendingCount(0);
         clearSilenceTimer();
-        clearUnclearTimer();
-        setVoiceWarning(null);
         setVoiceMessage(
           event.error === "audio-capture"
             ? "No microphone was found. Check your microphone."
@@ -270,68 +160,52 @@ export default function useVoiceCounter({
         return;
       }
 
-      setVoiceWarning({
-        type: "unclear",
-        text: `Audio issue (${event.error}). Check your microphone or background noise.`,
-      });
+      setVoiceMessage(`Voice recognition error: ${event.error}`);
     };
 
     recognition.onend = () => {
       setIsSpeaking(false);
-      setPendingCount(0);
+      setIsListening(false);
       clearSilenceTimer();
-      clearUnclearTimer();
 
+      // Browsers may end a recognition session during silence.
+      // Start a new session while the toggle remains enabled.
       if (enabledRef.current) {
         restartTimerRef.current = setTimeout(() => {
           if (!enabledRef.current) return;
 
           try {
             recognition.start();
-          } catch {
+          } catch (error) {
             setVoiceMessage("Could not restart voice recognition.");
             enabledRef.current = false;
             setIsListening(false);
           }
-        }, 400);
-      } else {
-        setIsListening(false);
+        }, 500);
       }
     };
 
     return () => {
       enabledRef.current = false;
       clearSilenceTimer();
-      clearUnclearTimer();
       clearTimeout(restartTimerRef.current);
       recognition.abort();
       recognitionRef.current = null;
     };
-  }, [
-    language,
-    minConfidence,
-    clearSilenceTimer,
-    clearUnclearTimer,
-    startSilenceTimer,
-  ]);
+  }, [language, clearSilenceTimer, startSilenceTimer]);
 
   function startListening() {
     const recognition = recognitionRef.current;
     if (!recognition) return;
 
     clearTimeout(restartTimerRef.current);
-    committedFinalsRef.current.clear();
     enabledRef.current = true;
-    setPendingCount(0);
-    setVoiceWarning(null);
-    setLiveTranscript("");
     setVoiceMessage("Starting microphone...");
 
     try {
       recognition.start();
-    } catch {
+    } catch (error) {
       enabledRef.current = false;
-      setIsListening(false);
       setVoiceMessage("Could not start the microphone. Please try again.");
     }
   }
@@ -340,15 +214,10 @@ export default function useVoiceCounter({
     enabledRef.current = false;
     clearTimeout(restartTimerRef.current);
     clearSilenceTimer();
-    clearUnclearTimer();
-    committedFinalsRef.current.clear();
 
     recognitionRef.current?.abort();
     setIsListening(false);
     setIsSpeaking(false);
-    setPendingCount(0);
-    setLiveTranscript("");
-    setVoiceWarning(null);
     setVoiceMessage("Voice counter is disabled.");
   }
 
@@ -356,12 +225,8 @@ export default function useVoiceCounter({
     supported,
     isListening,
     isSpeaking,
-    pendingCount,
-    liveTranscript,
-    lastMatchedWord,
     lastSpokenWord,
     voiceMessage,
-    voiceWarning,
     startListening,
     stopListening,
   };
