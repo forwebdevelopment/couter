@@ -33,7 +33,7 @@ export default function useVoiceCounter({
   language = "hi-IN",
   minConfidence = 0.6,
   duplicateWindowMs = 600,
-  maxPerMinute = 350, // Max 350 jaap/min (200ms per jaap)
+  maxPerMinute = 300, // Max 350 jaap/min (200ms per jaap)
 }) {
   const minMsPerChant = Math.round(60000 / maxPerMinute);
 
