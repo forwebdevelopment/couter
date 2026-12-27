@@ -92,15 +92,16 @@ export default function DashboardPage() {
 
   const {
     supported,
-    isListening,
-    isSpeaking,
-    liveTranscript,
-    lastMatchedWord,
-    lastSpokenWord,
-    voiceMessage,
-    voiceWarning,
-    startListening,
-    stopListening,
+  isListening,
+  isSpeaking,
+  pendingCount = 0,
+  liveTranscript,
+  lastMatchedWord,
+  lastSpokenWord,
+  voiceMessage,
+  voiceWarning,
+  startListening,
+  stopListening,
   } = useVoiceCounter({
     targetWords: [
       "ram",
@@ -224,6 +225,7 @@ export default function DashboardPage() {
   }
 
   const numericCount = Number(count || 0);
+  const liveCount = numericCount + Number(pendingCount || 0);
   const hasChanges = numericCount !== Number(savedCount);
   const displayName = getHindiDisplayName(lastMatchedWord);
   const progress = getMilestoneProgress(numericCount);
